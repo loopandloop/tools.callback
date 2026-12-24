@@ -1,0 +1,71 @@
+---
+- name: Automation with status callbacks
+  hosts: "{{ target_hosts | default('all') }}"
+  gather_facts: false
+
+  # ---- Set once. In AAP, pass request_id and task_id as extra vars / survey. ----
+  vars:
+    callback_url: "https://itsm.example.com/api/task/status"
+    request_id: "REQ0001"
+    task_id: "TASK0001"
+
+  module_defaults:
+    status_update:
+      url: "{{ callback_url }}"
+      request_id: "{{ request_id }}"
+      task_id: "{{ task_id }}"
+      timeout: 15
+      retries: 2
+      retry_delay: 5
+      fail_on_error: false   # a callback outage must not stop the real work
+
+  tasks:
+    - name: Report start
+      status_update:
+        status: Inprogress
+        comment: "Automation started"
+      delegate_to: localhost
+      run_once: true
+      register: callback
+
+    - name: Show callback result
+      ansible.builtin.debug:
+        msg: "code={{ callback.status_code }} elapsed={{ callback.elapsed }}s response={{ callback.response }}"
+      run_once: true
+
+    - name: Do the work
+      block:
+        # Turns an unreachable host into a normal failure, so rescue can catch it
+        - name: Check connection
+          ansible.builtin.wait_for_connection:
+            timeout: 30
+
+        # ---- Replace with your real tasks ----
+        - name: Example task
+          ansible.builtin.command: "{{ demo_command | default('/bin/true') }}"
+          changed_when: false
+
+      rescue:
+        - name: Record the failure
+          ansible.builtin.set_fact:
+            job_error: >-
+              {{ inventory_hostname }}: {{ ansible_failed_task.name }} -
+              {{ ansible_failed_result.msg | default('no message', true) }}
+
+    # One final update for the whole job, even with many hosts
+    - name: Report final status
+      status_update:
+        status: "{{ 'Failed' if job_errors | length > 0 else 'Completed' }}"
+        comment: "{{ job_errors | join('; ') if job_errors | length > 0 else 'Automation completed successfully' }}"
+      vars:
+        job_errors: >-
+          {{ ansible_play_hosts_all | map('extract', hostvars)
+             | selectattr('job_error', 'defined') | map(attribute='job_error') | list }}
+      delegate_to: localhost
+      run_once: true
+
+    - name: Mark the job as failed
+      ansible.builtin.fail:
+        msg: "{{ job_error }}"
+      when: job_error is defined
+
