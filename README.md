@@ -1,6 +1,6 @@
 # stockinloop.callback
 
-Reports automation progress to an HTTP endpoint. Requires ansible-core 2.16 or later.
+Reports automation progress to an HTTP endpoint. Requires ansible-core 2.14 or later.
 
 ## Install
 
